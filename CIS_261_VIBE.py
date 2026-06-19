@@ -1,3 +1,7 @@
+#CIS 261
+#Ryan Kachikis
+#Week 10
+
 
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -9,6 +13,7 @@ DATA_FILE = Path(__file__).resolve().with_name("student_grades.txt")
 SEPARATOR = "|"
 MIN_SCORE = 0.0
 MAX_SCORE = 100.0
+DELETE_ALL_ACCESS_CODE = "DELETEALL"
 
 
 @dataclass
@@ -249,6 +254,27 @@ def delete_student(records: List[StudentRecord]) -> bool:
     return False
 
 
+def delete_all_records(records: List[StudentRecord]) -> bool:
+    if not records:
+        print("\nNo student records available to delete.")
+        return False
+
+    print("\nDelete All Student Records")
+    code = input("Enter access code to delete all records: ").strip()
+    if code.upper() != DELETE_ALL_ACCESS_CODE:
+        print("Access denied. Invalid access code.")
+        return False
+
+    confirm = input(f"Delete all {len(records)} student records? Type YES to confirm: ").strip()
+    if confirm == "YES":
+        records.clear()
+        print("All student records have been deleted.")
+        return True
+
+    print("Deletion canceled.")
+    return False
+
+
 def display_students(records: List[StudentRecord]) -> None:
     if not records:
         print("\nNo student records to display.")
@@ -324,8 +350,9 @@ def read_menu_choice() -> str:
         "3 - Search student\n"
         "4 - Edit student record\n"
         "5 - Delete student record\n"
-        "6 - Display class statistics\n"
-        "7 - Save records now\n"
+        "6 - Delete all student records\n"
+        "7 - Display class statistics\n"
+        "8 - Save records now\n"
         "ESC - Exit program\n"
         "Enter choice: "
     )
@@ -387,8 +414,11 @@ def main() -> None:
             if delete_student(records):
                 changed = True
         elif choice == "6":
-            display_statistics(records)
+            if delete_all_records(records):
+                changed = True
         elif choice == "7":
+            display_statistics(records)
+        elif choice == "8":
             save_records(records, data_file)
             changed = False
         else:
