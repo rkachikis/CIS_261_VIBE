@@ -1,16 +1,73 @@
 
-
+from dataclasses import dataclass, field
+from pathlib import Path
 import os
 import sys
+from typing import List, Optional
 
-DATA_FILE = "student_grades.txt"
+DATA_FILE = Path(__file__).resolve().with_name("student_grades.txt")
+SEPARATOR = "|"
+MIN_SCORE = 0.0
+MAX_SCORE = 100.0
 
 
-def format_score(score):
+@dataclass
+class StudentRecord:
+    name: str
+    student_id: str
+    test1: float
+    test2: float
+    test3: float
+    average: float = field(init=False)
+    grade: str = field(init=False)
+
+    def __post_init__(self):
+        self.recalculate()
+
+    def recalculate(self) -> None:
+        self.average = calculate_average(self.test1, self.test2, self.test3)
+        self.grade = determine_grade(self.average)
+
+    def to_line(self) -> str:
+        return SEPARATOR.join(
+            [
+                self.name,
+                self.student_id,
+                format_score(self.test1),
+                format_score(self.test2),
+                format_score(self.test3),
+                format_score(self.average),
+                self.grade,
+            ]
+        )
+
+    @classmethod
+    def from_line(cls, line: str, line_number: int) -> Optional["StudentRecord"]:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            return None
+
+        parts = [part.strip() for part in line.split(SEPARATOR)]
+        if len(parts) not in {6, 7}:
+            raise ValueError(f"Invalid format on line {line_number}")
+
+        name, student_id, test1_text, test2_text, test3_text = parts[:5]
+        try:
+            test1 = float(test1_text)
+            test2 = float(test2_text)
+            test3 = float(test3_text)
+        except ValueError as exc:
+            raise ValueError(f"Invalid scores on line {line_number}") from exc
+
+        record = cls(name=name, student_id=student_id, test1=test1, test2=test2, test3=test3)
+        return record
+
+
+def format_score(score: float) -> str:
     return f"{score:.2f}"
 
 
-def determine_grade(average):
+def determine_grade(average: float) -> str:
     if average >= 90:
         return "A"
     if average >= 80:
@@ -22,63 +79,41 @@ def determine_grade(average):
     return "F"
 
 
-def calculate_average(test1, test2, test3):
+def calculate_average(test1: float, test2: float, test3: float) -> float:
     return (test1 + test2 + test3) / 3
 
 
-def load_records(filename=DATA_FILE):
-    records = []
-    if not os.path.exists(filename):
+def load_records(filename: Path = DATA_FILE) -> List[StudentRecord]:
+    records: List[StudentRecord] = []
+    if not filename.exists():
         return records
 
     try:
-        with open(filename, "r", encoding="utf-8") as file:
+        with filename.open("r", encoding="utf-8") as file:
             for line_number, line in enumerate(file, start=1):
-                line = line.strip()
-                if not line:
-                    continue
-
-                parts = line.split("|")
-                if len(parts) != 7:
-                    print(f"Warning: Skipping invalid line {line_number} in {filename}.")
-                    continue
-
-                name, student_id, test1, test2, test3, average, grade = parts
                 try:
-                    record = {
-                        "name": name,
-                        "id": student_id,
-                        "test1": float(test1),
-                        "test2": float(test2),
-                        "test3": float(test3),
-                        "average": float(average),
-                        "grade": grade,
-                    }
-                    records.append(record)
-                except ValueError:
-                    print(f"Warning: Skipping malformed numeric values on line {line_number}.")
+                    record = StudentRecord.from_line(line, line_number)
+                    if record:
+                        records.append(record)
+                except ValueError as error:
+                    print(f"Warning: {error}")
     except OSError as err:
         print(f"Error reading {filename}: {err}")
 
     return records
 
 
-def save_records(records, filename=DATA_FILE):
+def save_records(records: List[StudentRecord], filename: Path = DATA_FILE) -> None:
     try:
-        with open(filename, "w", encoding="utf-8") as file:
+        with filename.open("w", encoding="utf-8") as file:
             for record in records:
-                line = (
-                    f"{record['name']}|{record['id']}|{format_score(record['test1'])}|"
-                    f"{format_score(record['test2'])}|{format_score(record['test3'])}|"
-                    f"{format_score(record['average'])}|{record['grade']}\n"
-                )
-                file.write(line)
+                file.write(record.to_line() + "\n")
         print(f"Student records saved to {filename}.")
     except OSError as err:
         print(f"Error saving records: {err}")
 
 
-def get_nonempty_input(prompt_message):
+def get_nonempty_input(prompt_message: str) -> str:
     while True:
         value = input(prompt_message).strip()
         if value:
@@ -86,54 +121,144 @@ def get_nonempty_input(prompt_message):
         print("Input cannot be blank. Please try again.")
 
 
-def get_float_input(prompt_message):
+def get_score_input(prompt_message: str, default: Optional[float] = None) -> float:
     while True:
-        user_input = input(prompt_message).strip()
+        raw_value = input(prompt_message).strip()
+        if raw_value == "" and default is not None:
+            return default
         try:
-            value = float(user_input)
-            if value < 0 or value > 100:
-                print("Please enter a score between 0 and 100.")
+            value = float(raw_value)
+            if value < MIN_SCORE or value > MAX_SCORE:
+                print(f"Please enter a score between {MIN_SCORE} and {MAX_SCORE}.")
                 continue
             return value
         except ValueError:
             print("Invalid number. Please enter a numeric score.")
 
 
-def add_student(records):
+def find_records(records: List[StudentRecord], query: str) -> List[StudentRecord]:
+    query = query.lower()
+    return [record for record in records if query in record.name.lower() or query == record.student_id.lower()]
+
+
+def choose_record(records: List[StudentRecord], prompt_message: str) -> Optional[StudentRecord]:
+    if not records:
+        print("No records available.")
+        return None
+
+    query = get_nonempty_input(prompt_message)
+    matches = find_records(records, query)
+    if not matches:
+        print(f"No records found for '{query}'.")
+        return None
+    if len(matches) == 1:
+        return matches[0]
+
+    print(f"Found {len(matches)} records:")
+    for index, record in enumerate(matches, start=1):
+        print(f"{index}. {record.name} ({record.student_id}) - Avg {format_score(record.average)} {record.grade}")
+
+    while True:
+        selection = input("Select a number from the list, or press Enter to cancel: ").strip()
+        if selection == "":
+            return None
+        if selection.isdigit():
+            index = int(selection)
+            if 1 <= index <= len(matches):
+                return matches[index - 1]
+        print("Invalid selection. Enter a valid number or blank to cancel.")
+
+
+def is_unique_id(records: List[StudentRecord], student_id: str, current_record: Optional[StudentRecord] = None) -> bool:
+    student_id = student_id.lower()
+    for record in records:
+        if record.student_id.lower() == student_id and record is not current_record:
+            return False
+    return True
+
+
+def add_student(records: List[StudentRecord]) -> bool:
     print("\nAdd New Student Record")
     name = get_nonempty_input("Enter student name: ")
-    student_id = get_nonempty_input("Enter student ID: ")
+    while True:
+        student_id = get_nonempty_input("Enter student ID: ")
+        if is_unique_id(records, student_id):
+            break
+        print("That student ID already exists. Please enter a unique ID.")
 
-    test1 = get_float_input("Enter Test 1 score: ")
-    test2 = get_float_input("Enter Test 2 score: ")
-    test3 = get_float_input("Enter Test 3 score: ")
+    test1 = get_score_input("Enter Test 1 score: ")
+    test2 = get_score_input("Enter Test 2 score: ")
+    test3 = get_score_input("Enter Test 3 score: ")
 
-    average = calculate_average(test1, test2, test3)
-    grade = determine_grade(average)
-
-    record = {
-        "name": name,
-        "id": student_id,
-        "test1": test1,
-        "test2": test2,
-        "test3": test3,
-        "average": average,
-        "grade": grade,
-    }
+    record = StudentRecord(name=name, student_id=student_id, test1=test1, test2=test2, test3=test3)
     records.append(record)
-    print(f"Added {name} with average {format_score(average)} and grade {grade}.")
+    print(f"Added {record.name} with average {format_score(record.average)} and grade {record.grade}.")
+    return True
 
 
-def display_students(records):
+def edit_student(records: List[StudentRecord]) -> bool:
+    if not records:
+        print("\nNo student records available to edit.")
+        return False
+
+    print("\nEdit Student Record")
+    record = choose_record(records, "Enter student name or ID to edit: ")
+    if record is None:
+        return False
+
+    print(f"Editing {record.name} ({record.student_id}). Leave input blank to keep current value.")
+    new_name = input(f"Name [{record.name}]: ").strip() or record.name
+    while True:
+        new_id = input(f"Student ID [{record.student_id}]: ").strip() or record.student_id
+        if is_unique_id(records, new_id, current_record=record):
+            break
+        print("That student ID already exists. Please enter a unique ID.")
+
+    new_test1 = get_score_input(f"Test 1 [{format_score(record.test1)}]: ", default=record.test1)
+    new_test2 = get_score_input(f"Test 2 [{format_score(record.test2)}]: ", default=record.test2)
+    new_test3 = get_score_input(f"Test 3 [{format_score(record.test3)}]: ", default=record.test3)
+
+    record.name = new_name
+    record.student_id = new_id
+    record.test1 = new_test1
+    record.test2 = new_test2
+    record.test3 = new_test3
+    record.recalculate()
+
+    print(f"Updated {record.name}: average {format_score(record.average)}, grade {record.grade}.")
+    return True
+
+
+def delete_student(records: List[StudentRecord]) -> bool:
+    if not records:
+        print("\nNo student records available to delete.")
+        return False
+
+    print("\nDelete Student Record")
+    record = choose_record(records, "Enter student name or ID to delete: ")
+    if record is None:
+        return False
+
+    confirm = input(f"Delete {record.name} ({record.student_id})? Type YES to confirm: ").strip()
+    if confirm == "YES":
+        records.remove(record)
+        print(f"Deleted {record.name}.")
+        return True
+
+    print("Deletion canceled.")
+    return False
+
+
+def display_students(records: List[StudentRecord]) -> None:
     if not records:
         print("\nNo student records to display.")
         return
 
     print("\nStudent Records")
-    print("=" * 78)
+    print("=" * 86)
     header = (
-        "Name".ljust(20)
-        + "ID".ljust(12)
+        "Name".ljust(22)
+        + "ID".ljust(14)
         + "Test 1".rjust(8)
         + "Test 2".rjust(8)
         + "Test 3".rjust(8)
@@ -141,58 +266,66 @@ def display_students(records):
         + "Grade".rjust(8)
     )
     print(header)
-    print("-" * 78)
+    print("-" * 86)
 
-    for record in records:
+    for record in sorted(records, key=lambda item: item.name.lower()):
         print(
-            f"{record['name'][:19].ljust(20)}{record['id'][:11].ljust(12)}"
-            f"{format_score(record['test1']).rjust(8)}{format_score(record['test2']).rjust(8)}"
-            f"{format_score(record['test3']).rjust(8)}{format_score(record['average']).rjust(10)}"
-            f"{record['grade'].rjust(8)}"
+            f"{record.name[:21].ljust(22)}{record.student_id[:13].ljust(14)}"
+            f"{format_score(record.test1).rjust(8)}{format_score(record.test2).rjust(8)}"
+            f"{format_score(record.test3).rjust(8)}{format_score(record.average).rjust(10)}"
+            f"{record.grade.rjust(8)}"
         )
 
 
-def display_statistics(records):
+def display_statistics(records: List[StudentRecord]) -> None:
     if not records:
         print("\nNo student records available for statistics.")
         return
 
-    averages = [record["average"] for record in records]
+    averages = [record.average for record in records]
     highest = max(averages)
     lowest = min(averages)
     class_average = sum(averages) / len(averages)
+    distribution = {"A": 0, "B": 0, "C": 0, "D": 0, "F": 0}
+    for record in records:
+        distribution[record.grade] = distribution.get(record.grade, 0) + 1
 
     print("\nClass Statistics")
     print("=" * 30)
-    print(f"Highest average: {format_score(highest)}")
-    print(f"Lowest average: {format_score(lowest)}")
-    print(f"Class average:   {format_score(class_average)}")
+    print(f"Students:         {len(records)}")
+    print(f"Highest average:  {format_score(highest)}")
+    print(f"Lowest average:   {format_score(lowest)}")
+    print(f"Class average:    {format_score(class_average)}")
+    print("Grade distribution:")
+    for grade in ["A", "B", "C", "D", "F"]:
+        print(f"  {grade}: {distribution[grade]}")
 
 
-def search_student(records):
+def search_student(records: List[StudentRecord]) -> None:
     if not records:
         print("\nNo student records available for searching.")
         return
 
-    name_search = get_nonempty_input("Enter student name to search: ").lower()
-    found = [record for record in records if name_search in record["name"].lower()]
-
+    query = get_nonempty_input("Enter student name or ID to search: ")
+    found = find_records(records, query)
     if not found:
-        print(f"No students found matching '{name_search}'.")
+        print(f"No students found matching '{query}'.")
         return
 
     print(f"\nFound {len(found)} matching student(s):")
     display_students(found)
 
 
-def read_menu_choice():
+def read_menu_choice() -> str:
     prompt = (
         "\nMenu:\n"
         "1 - Add student record\n"
         "2 - Display all student records\n"
-        "3 - Display class statistics\n"
-        "4 - Search student by name\n"
-        "5 - Save records now\n"
+        "3 - Search student\n"
+        "4 - Edit student record\n"
+        "5 - Delete student record\n"
+        "6 - Display class statistics\n"
+        "7 - Save records now\n"
         "ESC - Exit program\n"
         "Enter choice: "
     )
@@ -205,7 +338,7 @@ def read_menu_choice():
                 key = msvcrt.getch()
                 if key == b"\x1b":
                     return "esc"
-                if key in {b"1", b"2", b"3", b"4", b"5"}:
+                if key in {b"1", b"2", b"3", b"4", b"5", b"6", b"7"}:
                     print(key.decode())
                     return key.decode()
         except ImportError:
@@ -217,34 +350,49 @@ def read_menu_choice():
     return choice
 
 
-def main():
+def main() -> None:
     print("Student Grade Calculator")
     print("This program stores student scores, computes averages, and saves records.")
 
-    records = load_records()
+    data_file = DATA_FILE
+    if len(sys.argv) > 1:
+        data_file = Path(sys.argv[1]).resolve()
+        print(f"Using data file: {data_file}")
+
+    records = load_records(data_file)
     if records:
-        print(f"Loaded {len(records)} record(s) from {DATA_FILE}.")
+        print(f"Loaded {len(records)} record(s) from {data_file}.")
     else:
         print("No existing records found. A new file will be created when you save.")
 
+    changed = False
     while True:
         choice = read_menu_choice()
         if choice in {"esc", "q", "exit"}:
-            save_records(records)
+            if changed:
+                save_records(records, data_file)
             print("Exiting program. Goodbye!")
             break
         if choice == "1":
-            add_student(records)
+            if add_student(records):
+                changed = True
         elif choice == "2":
             display_students(records)
         elif choice == "3":
-            display_statistics(records)
-        elif choice == "4":
             search_student(records)
+        elif choice == "4":
+            if edit_student(records):
+                changed = True
         elif choice == "5":
-            save_records(records)
+            if delete_student(records):
+                changed = True
+        elif choice == "6":
+            display_statistics(records)
+        elif choice == "7":
+            save_records(records, data_file)
+            changed = False
         else:
-            print("Invalid choice. Please select 1-5 or press ESC to exit.")
+            print("Invalid choice. Please select 1-7 or press ESC to exit.")
 
 
 if __name__ == "__main__":
